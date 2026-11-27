@@ -365,10 +365,13 @@ def lock_feet(
     fps: float,
     ik_smooth_s: float = IK_SMOOTH_S,
     foot_rotation_smooth_s: float = FOOT_ROTATION_SMOOTH_S,
+    blend_s: float = BLEND_S,
 ) -> tuple[list[dict[str, np.ndarray]], FootLockStats]:
     """Return new per-frame R_anim dicts with the planted feet pinned.
 
     `contact` is (F, 4) in CONTACT_CHANNELS order, aligned with `r_anims`.
+    `blend_s` is how long the lock fades in and out around a contact segment;
+    longer is smoother at landing/lifting but holds the contact less firmly.
     Leg rotations change, and `hips_cm` is shifted in place when a straight
     leg cannot reach its anchor.
     """
@@ -376,7 +379,7 @@ def lock_feet(
     contact = np.asarray(contact, dtype=np.float64)
     if contact.shape != (n, 4):
         raise ValueError(f"foot contact must be ({n}, 4), got {contact.shape}")
-    blend = max(2, int(round(BLEND_S * fps)))
+    blend = max(2, int(round(max(0.0, float(blend_s)) * fps)))
 
     # Work on copies so the caller's dicts stay untouched.
     r_anims = [dict(r) for r in r_anims]

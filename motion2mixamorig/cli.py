@@ -382,6 +382,7 @@ def run(args: argparse.Namespace) -> int:
             foot_lock=not bool(getattr(args, "no_foot_lock", False)),
             foot_lock_ik_smooth_s=float(getattr(args, "foot_lock_smooth", 0.05)),
             foot_rotation_smooth_s=float(getattr(args, "foot_rotate_smooth", 0.10)),
+            foot_blend_s=float(getattr(args, "foot_blend", 0.25)),
         )
     except Exception:
         import traceback
@@ -465,6 +466,16 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-foot-lock",
         action="store_true",
         help="do not pin planted feet (keeps the raw retarget, feet may slide)",
+    )
+    p_run.add_argument(
+        "--foot-blend",
+        type=float,
+        default=0.25,
+        metavar="SECONDS",
+        help=(
+            "fade the foot lock in and out over this window at landing and lift-off; "
+            "longer is smoother but holds the contact less firmly (default: 0.25)"
+        ),
     )
     p_run.add_argument(
         "--foot-rotate-smooth",

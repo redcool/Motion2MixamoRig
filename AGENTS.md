@@ -181,3 +181,45 @@ Handing this file back with the GLB or the skeleton is the revision pass in Afte
 - `docs/blender-extension.md` — maintainer smoke-test checklist
 - `docs/c4d-fbx-support.md` — how Cinema 4D-exported FBX rigs are read (bind-matrix rest pose, one GLB skin per mesh)
 - `scripts/package_blender_extension.py` — build `dist/motion2mixamorig-0.1.8-<platform>.zip`
+
+## 本 fork 的工程纪律（我们加的，2026-11-27）
+
+完整规则在 `H:\ai_works\SimpleMcpServer\docsRules\`（`Agent工作纪律.md`、
+`Agent代码工程纪律.md`）。本节只写**这些规则落到本仓库时该怎么执行**，以及两处刻意的例外。
+
+### 定位：这个仓库只放补丁
+
+- `main` 是上游镜像；我们的改动只走 `fix/*` 分支，一次提交只做一件事。
+- 自研工具、批量脚本、文档、测试都在 `AIGenAnimPrj`（另一个仓库），**不进这里**。
+- 因此本仓库的 `tmp/`、`.trash/`、版本号都在 `AIGenAnimPrj` 里维护；
+  这里不建 `tmp/`，也不改上游的 `CHANGELOG` 与版本号。
+
+### 规则 → 本仓库的具体做法
+
+| 规则 | 在这里怎么执行 |
+|---|---|
+| 先读后写 | 改任何函数前先读整个文件与调用方：`cli.py` → `pipeline.py` → `mixamo/animation.py` → `mixamo/foot_lock.py` |
+| 最小修改 | 只动必要文件；上游既有的 `_fade`、`smooth_track` 不重命名、不挪位置 |
+| 单一职责 | 新增逻辑各自成函数：`smooth_rotation_track`、`anchor_rotation_track`、`_blend_rotation`、`_matrix_to_quat`、`_quat_to_matrix`，互不承担流程 |
+| 集中调度 | 流程仍由 `pipeline.run_pipeline` 编排；`foot_lock.lock_feet` 只做脚锁计算，不做 IO |
+| 见名知意 | 新参数用完整词：`foot_rotation_smooth_s`、`blend_s`；不用 tmp / mgr / 单字母（`sigma`、`blend` 属领域词，沿用） |
+| 类型注解 | 新增函数全部带注解；文件头已有 `from __future__ import annotations` |
+| 日志 | 补丁里不加 `print`；上游已有的进度输出属于 CLI，保持原样 |
+| 失败要吵 | 参数不合法抛 `ValueError`，不静默回落默认值 |
+| 一次一件事 | 现有三个提交分开：IK 输入低通、足部朝向锚定、脚锁 blend 窗口 |
+
+### 两处刻意的例外
+
+1. **代码注释用英文**。规则要求中文注释，但这里是英文上游仓库：中文注释会让以后的
+   `git rebase upstream/main` 变得难读，也让上游看不懂我们的补丁。
+   中文说明写在**提交信息**与 `AIGenAnimPrj/docs/动补操作手册.md` 里。
+   例外到此为止：`AIGenAnimPrj` 自己的工具一律中文注释。
+2. **算法层不加结构化日志**。`foot_lock`、`animation` 是纯计算，加日志只会拖慢并污染输出；
+   统计量已经由 `FootLockStats` 返回、记进 `run.json`。
+
+### 每个补丁的验收清单
+
+1. `python -m py_compile` 通过；`python -m motion2mixamorig.cli run --help` 能看到新参数。
+2. 用同一段素材跑两次（开/关新参数），把**数字**写进提交信息，不许只写变平滑了。
+3. 跑 `AIGenAnimPrj\tests\smoke.py`（79 项）与 `tests/slow.py`（8 项指标基线）。
+4. 提交信息格式：`fix: 一句话`，正文写清测得的 before/after 与代价（哪项没变、哪项变差）。

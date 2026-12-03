@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from .base import MotionExtractor
 from .exmr import ExmrExtractor
+from .footmr import FootmrExtractor
 from .gvhmr import GvhmrExtractor
 
 DEFAULT_EXTRACTOR = "gvhmr"
@@ -11,6 +12,7 @@ DEFAULT_EXTRACTOR = "gvhmr"
 _EXTRACTORS: dict[str, MotionExtractor] = {
     GvhmrExtractor.name: GvhmrExtractor(),
     ExmrExtractor.name: ExmrExtractor(),
+    FootmrExtractor.name: FootmrExtractor(),
 }
 
 

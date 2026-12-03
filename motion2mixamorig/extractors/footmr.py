@@ -38,6 +38,7 @@ FOOTMR_SAPIENS_ENV = "M2MR_FOOTMR_SAPIENS"
 FOOTMR_F_MM_ENV = "M2MR_FOOTMR_F_MM"
 FOOTMR_POSTPROC_ENV = "M2MR_FOOTMR_POSTPROC"
 FOOTMR_COMMAND_ENV = "M2MR_FOOTMR_COMMAND"
+FOOTMR_RUNNER_ENV = "M2MR_FOOTMR_RUNNER"
 
 # The SMPL-X parameters the GVHMR helper accepts; anything else in the file is ignored.
 SMPLX_PARAM_KEYS = (
@@ -292,6 +293,29 @@ class FootmrExtractor:
         head: list = []
         if os.name == "nt" and interpreter.startswith("/"):
             head = ["wsl", "-e"]
+
+        # A runner script skips the preview render, which needs SMPL (a separate
+        # registration from SMPL-X) and several minutes we do not need. Without
+        # one, fall back to the upstream demo so the call still works.
+        runner = os.environ.get(FOOTMR_RUNNER_ENV, "").strip()
+        if runner:
+            command = head + [interpreter, runner,
+                              "--repo", _wsl_path(repo),
+                              "--video", _wsl_path(source),
+                              "--output-root", _wsl_path(run_root),
+                              "--static-camera",
+                              "--no-postproc"]
+            if os.environ.get(FOOTMR_STATIC_ENV, "1") == "0":
+                command.remove("--static-camera")
+            if os.environ.get(FOOTMR_POSTPROC_ENV, "1") != "0":
+                command.remove("--no-postproc")
+            if os.environ.get(FOOTMR_SAPIENS_ENV, "0") == "1":
+                command.append("--use-sapiens")
+            focal = os.environ.get(FOOTMR_F_MM_ENV, "").strip()
+            if focal:
+                command += ["--focal-mm", focal]
+            return command
+
         command = head + [interpreter, str(repo / "tools" / "demo.py"),
                           "--video", _wsl_path(source),
                           "--output_root", _wsl_path(run_root)]

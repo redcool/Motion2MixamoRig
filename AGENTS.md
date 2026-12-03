@@ -166,7 +166,12 @@ Handing this file back with the GLB or the skeleton is the revision pass in Afte
 
 - `motion2mixamorig/paths.py` — all filesystem locations
 - `motion2mixamorig/extract.py` — clip timing helpers, plus `foot_contact_from_raw`
-- `motion2mixamorig/extractors/` — body extractors (`gvhmr`) and the HaMeR finger pass (`hamer.py`, `--detect-hands`)
+- `motion2mixamorig/extractors/` — body extractors and hand passes:
+  - `gvhmr.py` — default backend (GVHMR world motion) + `hamer.py` finger pass (`--detect-hands`)
+  - `exmr.py` — optional second backend: runs an ExMR checkout (`M2MR_EXMR_REPO` /
+    `M2MR_EXMR_PYTHON`, WSL paths on Windows) and maps its `results.npz` (76 SMPL-X
+    joints, static logits, MANO finger poses) onto the same skeleton contract;
+    `convert_results()` is pure, so it is unit-tested without the gated weights
 - `motion2mixamorig/mixamo/hand_retarget.py` — MANO finger rotations onto the 30 Mixamo finger bones
 - `motion2mixamorig/mixamo/` — FBX parsing, FK, retargeting, skinning, rendering
 - `motion2mixamorig/mixamo/foot_lock.py` — pins planted feet (ball first, else heel) with two-bone leg IK, shifting the hips when a straight leg cannot reach; summary in `run.json` → `foot_lock`
@@ -221,5 +226,5 @@ Handing this file back with the GLB or the skeleton is the revision pass in Afte
 
 1. `python -m py_compile` 通过；`python -m motion2mixamorig.cli run --help` 能看到新参数。
 2. 用同一段素材跑两次（开/关新参数），把**数字**写进提交信息，不许只写变平滑了。
-3. 跑 `AIGenAnimPrj\tests\smoke.py`（79 项）与 `tests/slow.py`（8 项指标基线）。
+3. 跑 `AIGenAnimPrj\tests\smoke.py`（90 项）与 `tests/slow.py`（8 项指标基线）。
 4. 提交信息格式：`fix: 一句话`，正文写清测得的 before/after 与代价（哪项没变、哪项变差）。

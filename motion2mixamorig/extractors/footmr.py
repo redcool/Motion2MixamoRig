@@ -48,7 +48,17 @@ SMPLX_PARAM_KEYS = (
 )
 
 # Contact keys seen in hmr4d-family predictions, most specific first.
-CONTACT_KEYS = ("foot_contact", "pred_contact", "contact", "static_conf_logits", "contacts")
+# Keys seen in hmr4d-family predictions (flattened as group/inner), most specific first.
+# FootMR stores the six static logits under net_outputs; the flat top-level names cover
+# other hmr4d variants and future renames.
+CONTACT_KEYS = (
+    "net_outputs/static_conf_logits",
+    "static_conf_logits",
+    "foot_contact",
+    "pred_contact",
+    "contact",
+    "contacts",
+)
 
 
 def _to_numpy(value):
@@ -125,7 +135,7 @@ def derive_foot_contact(joints_3d: np.ndarray, fps: float, *,
 
 def normalize_contact(values, frames: int):
     """Map whatever contact the model stored onto (frames, 4); None when unusable."""
-    array = _to_numpy(values)
+    array = np.squeeze(_to_numpy(values))   # (1, frames, 6) -> (frames, 6)
     if array.ndim == 1:
         array = array[:, None]
     if array.ndim != 2 or len(array) != frames:
@@ -161,13 +171,36 @@ def convert_results(flat: dict, joints_3d: np.ndarray, fps: float) -> dict:
 
 
 def _wsl_path(path: Path) -> str:
-    """Windows path -> WSL path when the interpreter is a POSIX path."""
+    """Windows path -> WSL path; an already-POSIX path just needs slashes."""
     text = str(path)
+    normalized = text.replace("\\", "/")
+    if normalized.startswith("/"):      # already POSIX, or a POSIX path rendered as Windows
+        return normalized
     if os.name != "nt" or text[1:3] != ":\\":
         return text
     drive = text[0].lower()
     rest = text[3:].replace("\\", "/")
     return f"/mnt/{drive}/{rest}"
+
+
+def _path_exists(path, want: str = "-f") -> bool:
+    """File/dir exists, asking WSL when the path lives on the other side."""
+    local = Path(str(path))
+    if want == "-d":
+        if local.is_dir():
+            return True
+    elif local.is_file():
+        return True
+    # Path(...) on Windows renders POSIX paths with backslashes; WSL needs slashes.
+    text = str(path).replace("\\", "/")
+    if os.name == "nt" and text.startswith("/"):
+        try:
+            completed = subprocess.run(["wsl", "-e", "test", want, text],
+                                       capture_output=True, timeout=30)
+            return completed.returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            return False
+    return False
 
 
 def _footmr_paths():
@@ -177,9 +210,35 @@ def _footmr_paths():
     if not repo_value or not python_value:
         return None
     repo = Path(repo_value).expanduser()
-    if not (repo / "tools" / "demo.py").is_file():
-        return None
-    return repo, python_value
+    if _path_exists(repo / "tools" / "demo.py"):
+        return repo, python_value
+    # A bare POSIX path is a WSL checkout: Windows cannot stat it, so trust the
+    # operator and let the subprocess fail loudly if the path is wrong.
+    if os.name == "nt" and repo_value.startswith("/") and python_value.startswith("/"):
+        return repo, python_value
+    return None
+
+
+def prepare_hands_cache(target: Path, footmr_cache: Path) -> Path:
+    """Lay out the files the HaMeR pass expects, from a FootMR cache directory.
+
+    HaMeR wants `<dir>/0_input_video.mp4`, `<dir>/vitpose.pt` and
+    `<dir>/preprocess/bbx.pt`; FootMR keeps the 2D pose under `preprocess/`.
+    Copies are used instead of links so the layout works on Windows too.
+    """
+    import shutil
+
+    target.mkdir(parents=True, exist_ok=True)
+    (target / "preprocess").mkdir(parents=True, exist_ok=True)
+    pairs = (
+        (footmr_cache / "0_input_video.mp4", target / "0_input_video.mp4"),
+        (footmr_cache / "preprocess" / "vitpose.pt", target / "vitpose.pt"),
+        (footmr_cache / "preprocess" / "bbx.pt", target / "preprocess" / "bbx.pt"),
+    )
+    for source, destination in pairs:
+        if source.is_file() and not destination.is_file():
+            shutil.copy2(source, destination)
+    return target
 
 
 class FootmrExtractor:
@@ -214,7 +273,7 @@ class FootmrExtractor:
         checkpoints = (ready[0] / "inputs" / "checkpoints") if ready else None
         results.append(CheckResult(
             label="FootMR checkpoints",
-            ok=bool(checkpoints and checkpoints.is_dir()),
+            ok=bool(checkpoints and _path_exists(checkpoints, "-d")),
             hint=("see its docs/INSTALL.md: footmr_checkpoint.ckpt from the authors' "
                   "server, plus GVHMR checkpoints, yolo11*/v8*, and pytorch3d in the env"),
         ))
@@ -236,11 +295,16 @@ class FootmrExtractor:
         repo, interpreter = ready
         run_root = Path(work_dir) / "footmr"
         run_root.mkdir(parents=True, exist_ok=True)
-        command = self._command(repo, interpreter, source, run_root)
+        hands_cache_request = Path(work_dir) / "footmr_hands" if detect_hands else None
+        command = self._command(repo, interpreter, source, run_root,
+                                hands_cache=hands_cache_request)
         if verbose:
             print("  footmr         " + " ".join(str(part) for part in command))
         started = time.time()
-        completed = subprocess.run(command, cwd=str(repo))
+        # With `wsl -e` the Windows side cannot chdir into the checkout; the runner
+        # chdirs into it once it starts.
+        run_cwd = None if (os.name == "nt" and interpreter.startswith("/")) else str(repo)
+        completed = subprocess.run(command, cwd=run_cwd)
         if completed.returncode != 0:
             raise RuntimeError(f"FootMR exited with {completed.returncode}")
         candidates = sorted(run_root.rglob("hmr4d_results.pt"))
@@ -249,6 +313,9 @@ class FootmrExtractor:
         results_pt = candidates[-1]
         flat = load_prediction(results_pt)
         params = params_from_prediction(flat)
+        # GVHMR's joint helper reads its body-model root from the environment; the
+        # normal pipeline sets that up, a direct extract() call has to do it here.
+        paths.export_gvhmr_env()
         from .gvhmr import joints_world_from_smplx
 
         joints = joints_world_from_smplx(params, device="cpu")
@@ -271,19 +338,30 @@ class FootmrExtractor:
         if verbose:
             elapsed = time.time() - started
             print(f"  footmr done    {converted['joints_3d'].shape[0]} frames, {elapsed:.0f}s")
-        if detect_hands:
-            from .hamer import detect_and_append
+        if detect_hands and os.environ.get("M2MR_FOOTMR_HANDS", "0") == "1":
+            # FootMR deletes its preprocessing cache once the model has run, so the
+            # 2D pose/boxes HaMeR wants may be gone. Hands stay optional here: the
+            # body+feet result is still useful, and GVHMR remains the backend that
+            # produces fingers.
+            hands_cache = Path(work_dir) / "footmr_hands"
+            ready = all((hands_cache / name).is_file() for name in (
+                "0_input_video.mp4", "vitpose.pt", "preprocess/bbx.pt"))
+            if not ready and verbose:
+                print("  footmr         no hand cache; fingers skipped (use --set-extractor gvhmr for hands)")
+            else:
+                from .hamer import detect_and_append
 
-            if verbose:
-                print("detecting hands")
-            detect_and_append(
-                output_npz.parent, output_npz, len(converted["joints_3d"]),
-                device=device, verbose=verbose,
-            )
+                detect_and_append(
+                    hands_cache, output_npz, len(converted["joints_3d"]),
+                    device=device, verbose=verbose,
+                )
+        elif detect_hands and verbose:
+            print("  footmr         fingers skipped: this backend is body+feet; "
+                  "use --set-extractor gvhmr when you need HaMeR hands")
         return output_npz
 
     def _command(self, repo: Path, interpreter: str, source: Path,
-                 run_root: Path) -> list:
+                 run_root: Path, hands_cache=None) -> list:
         """Build the demo.py call; an explicit command template wins."""
         override = os.environ.get(FOOTMR_COMMAND_ENV, "").strip()
         if override:
@@ -311,6 +389,8 @@ class FootmrExtractor:
                 command.remove("--no-postproc")
             if os.environ.get(FOOTMR_SAPIENS_ENV, "0") == "1":
                 command.append("--use-sapiens")
+            if hands_cache is not None:
+                command += ["--hands-cache", _wsl_path(hands_cache)]
             focal = os.environ.get(FOOTMR_F_MM_ENV, "").strip()
             if focal:
                 command += ["--focal-mm", focal]

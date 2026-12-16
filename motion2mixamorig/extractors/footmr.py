@@ -222,8 +222,8 @@ def _footmr_paths():
 def prepare_hands_cache(target: Path, footmr_cache: Path) -> Path:
     """Lay out the files the HaMeR pass expects, from a FootMR cache directory.
 
-    HaMeR wants `<dir>/0_input_video.mp4`, `<dir>/vitpose.pt` and
-    `<dir>/preprocess/bbx.pt`; FootMR keeps the 2D pose under `preprocess/`.
+    HaMeR wants `<dir>/0_input_video.mp4` plus `vitpose.pt` and `bbx.pt` under
+    `<dir>/preprocess/`; FootMR keeps both under `preprocess/` too.
     Copies are used instead of links so the layout works on Windows too.
     """
     import shutil
@@ -232,7 +232,7 @@ def prepare_hands_cache(target: Path, footmr_cache: Path) -> Path:
     (target / "preprocess").mkdir(parents=True, exist_ok=True)
     pairs = (
         (footmr_cache / "0_input_video.mp4", target / "0_input_video.mp4"),
-        (footmr_cache / "preprocess" / "vitpose.pt", target / "vitpose.pt"),
+        (footmr_cache / "preprocess" / "vitpose.pt", target / "preprocess" / "vitpose.pt"),
         (footmr_cache / "preprocess" / "bbx.pt", target / "preprocess" / "bbx.pt"),
     )
     for source, destination in pairs:
@@ -338,16 +338,15 @@ class FootmrExtractor:
         if verbose:
             elapsed = time.time() - started
             print(f"  footmr done    {converted['joints_3d'].shape[0]} frames, {elapsed:.0f}s")
-        if detect_hands and os.environ.get("M2MR_FOOTMR_HANDS", "0") == "1":
-            # FootMR deletes its preprocessing cache once the model has run, so the
-            # 2D pose/boxes HaMeR wants may be gone. Hands stay optional here: the
-            # body+feet result is still useful, and GVHMR remains the backend that
-            # produces fingers.
+        if detect_hands:
+            # The runner copies the 2D pose/boxes HaMeR wants into work_dir/footmr_hands
+            # (both under preprocess/). Without the runner that cache may be absent, so
+            # fall back to body+feet only and say so.
             hands_cache = Path(work_dir) / "footmr_hands"
             ready = all((hands_cache / name).is_file() for name in (
-                "0_input_video.mp4", "vitpose.pt", "preprocess/bbx.pt"))
+                "0_input_video.mp4", "preprocess/vitpose.pt", "preprocess/bbx.pt"))
             if not ready and verbose:
-                print("  footmr         no hand cache; fingers skipped (use --set-extractor gvhmr for hands)")
+                print("  footmr         no hand cache; fingers skipped (run with M2MR_FOOTMR_RUNNER for hands)")
             else:
                 from .hamer import detect_and_append
 
@@ -355,9 +354,6 @@ class FootmrExtractor:
                     hands_cache, output_npz, len(converted["joints_3d"]),
                     device=device, verbose=verbose,
                 )
-        elif detect_hands and verbose:
-            print("  footmr         fingers skipped: this backend is body+feet; "
-                  "use --set-extractor gvhmr when you need HaMeR hands")
         return output_npz
 
     def _command(self, repo: Path, interpreter: str, source: Path,
